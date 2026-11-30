@@ -21,11 +21,23 @@ from flask import (abort, flash, g, has_request_context, jsonify, redirect,
                    url_for as flask_url_for)
 
 
-# User-confirmed platform defaults for the two added stations.
+# Platform 4 is available at the two added stations.
 PLATFORM_RULES = {
     2: {'outbound': '3', 'inbound': '4'},  # Khlong Preng
     3: {'outbound': '3', 'inbound': '4'},  # Khlong Luang Phaeng
 }
+
+
+def default_platform_for_train(station_number, train_number):
+    digits = re.sub(r'\D', '', str(train_number or ''))
+    if not digits:
+        return ''
+    even = int(digits) % 2 == 0
+    if station_number == 1:
+        return '3' if even else '2'
+    if station_number in PLATFORM_RULES:
+        return '4' if even else '3'
+    return ''
 
 
 def install(app, a):
@@ -344,7 +356,7 @@ def install(app, a):
             if not a['train_operates_on'](row, target_date):
                 continue
             item = {k: row[k] for k in ('num', 'origin', 'dest', 'train_type')}
-            item['platform'] = PLATFORM_RULES.get(station_id(), {}).get(row['direction'], '')
+            item['platform'] = default_platform_for_train(station_id(), row['num'])
             arrive, depart = row['arrival_hhmm'], row['departure_hhmm']
             item.update(label=row['label'], time=row['time_spoken'], next=row['next_station'],
                         arrival_hhmm=arrive, departure_hhmm=depart,
@@ -989,7 +1001,7 @@ def patch_templates(a):
     a['USERS_HTML'] = template
 
     # Keep the platform UI and its validation in the same full replacement file.
-    # Khlong Bang Phra keeps its existing options and manual platform selection.
+    # Every station keeps manual overrides after its initial platform is filled.
     html = a['HTML_PAGE']
     options = '''<option value="" selected>-- เลือกชานชาลาจริง --</option>
 {% for platform in platform_options %}<option value="{{ platform }}">ชานชาลาที่ {{ platform }}</option>{% endfor %}'''
