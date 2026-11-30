@@ -29,10 +29,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 app = Flask(__name__)
 BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("STATION_DATA_DIR", str(BASE_DIR)))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # รหัสลับของ session ต้องคงเดิมข้ามการพักระบบ / รีสตาร์ต / Deploy
 # บน Render ควรกำหนด SECRET_KEY ใน Environment เสมอ
-_SECRET_FILE = BASE_DIR / ".station_session_secret"
+_SECRET_FILE = DATA_DIR / ".station_session_secret"
 _ENV_DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 if os.environ.get("SECRET_KEY"):
     app.secret_key = os.environ["SECRET_KEY"]
@@ -61,7 +63,7 @@ app.config.update(
 )
 
 BANGKOK_TZ = ZoneInfo("Asia/Bangkok")
-DB_PATH = BASE_DIR / "station_system.db"
+DB_PATH = DATA_DIR / "station_system.db"
 DATABASE_URL = _ENV_DATABASE_URL
 USE_POSTGRES = bool(DATABASE_URL)
 if DATABASE_URL.startswith("postgres://"):
@@ -77,7 +79,7 @@ POSTGRES_CONNECT_RETRIES = max(1, int(os.environ.get("POSTGRES_CONNECT_RETRIES",
 USER_SESSION_CACHE_SECONDS = max(15, int(os.environ.get("USER_SESSION_CACHE_SECONDS", "90")))
 TRAIN_CACHE_SECONDS = max(0, int(os.environ.get("TRAIN_CACHE_SECONDS", "30")))
 
-AUDIO_DIR = BASE_DIR / "audio_generated"
+AUDIO_DIR = DATA_DIR / "audio_generated"
 AUDIO_DIR.mkdir(exist_ok=True)
 
 THAI_VOICE_OPTIONS = {
@@ -1379,7 +1381,7 @@ HTML_PAGE = r"""
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ระบบประกาศสถานีคลองบางพระ</title>
+    <title>ระบบประกาศสถานี{{ station.name_th }}</title>
     <link rel="preload" href="/audio/chime.mp3" as="audio" type="audio/mpeg">
     <style>
         :root {
@@ -1726,7 +1728,7 @@ HTML_PAGE = r"""
         <div class="brand">
             <div class="logo">🚆</div>
             <div>
-                <h1>ระบบประกาศสถานีคลองบางพระ</h1>
+                <h1>ระบบประกาศสถานี{{ station.name_th }}</h1>
                 <p class="subtitle">เลือกภาษา เลือกเสียง แล้วกดประกาศได้ทันที</p>
             </div>
         </div>
@@ -1821,7 +1823,8 @@ HTML_PAGE = r"""
                                 <div>
                                     <label for="platform">ชานชาลาที่</label>
                                     <select id="platform" onchange="syncPlatformDefaults(1)">
-                                        <option value="1" selected>ชานชาลาที่ 1</option>
+<option value="" selected>-- เลือกชานชาลาจริง --</option>
+                                        <option value="1">ชานชาลาที่ 1</option>
                                         <option value="2">ชานชาลาที่ 2</option>
                                         <option value="3">ชานชาลาที่ 3</option>
                                     </select>
@@ -1831,7 +1834,7 @@ HTML_PAGE = r"""
                                 <summary>แก้ไขรายละเอียดขบวนที่ 1</summary>
                                 <div class="advanced-content field-grid">
                                     <div><label>ขบวนที่</label><input type="text" id="num" oninput="refreshSummary(1)"></div>
-                                    <div><label>เวลา</label><input type="text" id="time" oninput="refreshSummary(1)"></div>
+                                    <input type="hidden" id="time"><div><label>เวลาถึง (ตามตาราง)</label><input type="text" id="arrival_time" oninput="refreshSummary(1)" placeholder="เช่น 5 นาฬิกา 39 นาที"></div><div><label>เวลาออก / เวลาเดิม</label><input type="text" id="departure_time" oninput="refreshSummary(1)" placeholder="เช่น 5 นาฬิกา 40 นาที"></div>
                                     <div><label>ต้นทาง</label><input type="text" id="origin" oninput="refreshSummary(1)"></div>
                                     <div><label>ปลายทาง</label><input type="text" id="dest" oninput="refreshSummary(1)"></div>
                                     <div class="full"><label>สถานีต่อไป</label><input type="text" id="next_station" oninput="refreshSummary(1)"></div>
@@ -1863,8 +1866,9 @@ HTML_PAGE = r"""
                                 <div>
                                     <label for="platform_2">ชานชาลาที่</label>
                                     <select id="platform_2" onchange="syncPlatformDefaults(2)">
+<option value="" selected>-- เลือกชานชาลาจริง --</option>
                                         <option value="1">ชานชาลาที่ 1</option>
-                                        <option value="2" selected>ชานชาลาที่ 2</option>
+                                        <option value="2">ชานชาลาที่ 2</option>
                                         <option value="3">ชานชาลาที่ 3</option>
                                     </select>
                                 </div>
@@ -1873,7 +1877,7 @@ HTML_PAGE = r"""
                                 <summary>แก้ไขรายละเอียดขบวนที่ 2</summary>
                                 <div class="advanced-content field-grid">
                                     <div><label>ขบวนที่</label><input type="text" id="num_2" oninput="refreshSummary(2)"></div>
-                                    <div><label>เวลา</label><input type="text" id="time_2" oninput="refreshSummary(2)"></div>
+                                    <input type="hidden" id="time_2"><div><label>เวลาถึง (ตามตาราง)</label><input type="text" id="arrival_time_2" oninput="refreshSummary(2)" placeholder="เช่น 5 นาฬิกา 39 นาที"></div><div><label>เวลาออก / เวลาเดิม</label><input type="text" id="departure_time_2" oninput="refreshSummary(2)" placeholder="เช่น 5 นาฬิกา 40 นาที"></div>
                                     <div><label>ต้นทาง</label><input type="text" id="origin_2" oninput="refreshSummary(2)"></div>
                                     <div><label>ปลายทาง</label><input type="text" id="dest_2" oninput="refreshSummary(2)"></div>
                                     <div class="full"><label>สถานีต่อไป</label><input type="text" id="next_station_2" oninput="refreshSummary(2)"></div>
@@ -1910,9 +1914,10 @@ HTML_PAGE = r"""
                                 <div>
                                     <label for="platform_3">ชานชาลาที่</label>
                                     <select id="platform_3" onchange="syncPlatformDefaults(3)">
+<option value="" selected>-- เลือกชานชาลาจริง --</option>
                                         <option value="1">ชานชาลาที่ 1</option>
                                         <option value="2">ชานชาลาที่ 2</option>
-                                        <option value="3" selected>ชานชาลาที่ 3</option>
+                                        <option value="3">ชานชาลาที่ 3</option>
                                     </select>
                                 </div>
                             </div>
@@ -1920,7 +1925,7 @@ HTML_PAGE = r"""
                                 <summary>แก้ไขรายละเอียดขบวนที่ 3</summary>
                                 <div class="advanced-content field-grid">
                                     <div><label>ขบวนที่</label><input type="text" id="num_3" oninput="refreshSummary(3)"></div>
-                                    <div><label>เวลา</label><input type="text" id="time_3" oninput="refreshSummary(3)"></div>
+                                    <input type="hidden" id="time_3"><div><label>เวลาถึง (ตามตาราง)</label><input type="text" id="arrival_time_3" oninput="refreshSummary(3)" placeholder="เช่น 5 นาฬิกา 39 นาที"></div><div><label>เวลาออก / เวลาเดิม</label><input type="text" id="departure_time_3" oninput="refreshSummary(3)" placeholder="เช่น 5 นาฬิกา 40 นาที"></div>
                                     <div><label>ต้นทาง</label><input type="text" id="origin_3" oninput="refreshSummary(3)"></div>
                                     <div><label>ปลายทาง</label><input type="text" id="dest_3" oninput="refreshSummary(3)"></div>
                                     <div class="full"><label>สถานีต่อไป</label><input type="text" id="next_station_3" oninput="refreshSummary(3)"></div>
@@ -1931,7 +1936,7 @@ HTML_PAGE = r"""
 
                     <div class="station-row">
                         <label for="current">สถานีปัจจุบัน</label>
-                        <input type="text" id="current" value="คลองบางพระ">
+                        <input type="text" id="current" value="{{ station.name_th }}" readonly>
                     </div>
                 </div>
             </section>
@@ -1987,7 +1992,7 @@ HTML_PAGE = r"""
                                     </div>
                                     <div class="full">
                                         <label>เลือกชานชาลาที่รถผ่าน</label>
-                                        <input type="hidden" id="pass_platform" value="1">
+                                        <input type="hidden" id="pass_platform" value="">
                                         <div class="pass-platform-grid" data-platform-target="pass_platform">
                                             <button type="button" class="pass-platform-btn active" data-platform="1" onclick="selectPassPlatform('pass_platform','1')">ชานชาลา<strong>1</strong></button>
                                             <button type="button" class="pass-platform-btn" data-platform="2" onclick="selectPassPlatform('pass_platform','2')">ชานชาลา<strong>2</strong></button>
@@ -2015,7 +2020,7 @@ HTML_PAGE = r"""
                                     </div>
                                     <div class="full">
                                         <label>เลือกชานชาลาที่รถผ่าน</label>
-                                        <input type="hidden" id="pass_platform_2" value="2">
+                                        <input type="hidden" id="pass_platform_2" value="">
                                         <div class="pass-platform-grid" data-platform-target="pass_platform_2">
                                             <button type="button" class="pass-platform-btn" data-platform="1" onclick="selectPassPlatform('pass_platform_2','1')">ชานชาลา<strong>1</strong></button>
                                             <button type="button" class="pass-platform-btn active" data-platform="2" onclick="selectPassPlatform('pass_platform_2','2')">ชานชาลา<strong>2</strong></button>
@@ -2043,7 +2048,7 @@ HTML_PAGE = r"""
                                     </div>
                                     <div class="full">
                                         <label>เลือกชานชาลาที่รถผ่าน</label>
-                                        <input type="hidden" id="pass_platform_3" value="3">
+                                        <input type="hidden" id="pass_platform_3" value="">
                                         <div class="pass-platform-grid" data-platform-target="pass_platform_3">
                                             <button type="button" class="pass-platform-btn" data-platform="1" onclick="selectPassPlatform('pass_platform_3','1')">ชานชาลา<strong>1</strong></button>
                                             <button type="button" class="pass-platform-btn" data-platform="2" onclick="selectPassPlatform('pass_platform_3','2')">ชานชาลา<strong>2</strong></button>
@@ -2228,7 +2233,7 @@ HTML_PAGE = r"""
         byId("thai_voice").value = voice;
         document.querySelectorAll(".voice-choice-btn").forEach(btn => btn.classList.remove("active"));
         if (button) button.classList.add("active");
-        try { localStorage.setItem("kbp_thai_voice", voice); } catch (e) {}
+        try { localStorage.setItem("station_voice_" + window.STATION_CONTEXT.id, voice); } catch (e) {}
         const voiceName = voice === "th-TH-NiwatNeural" ? "เสียงผู้ชาย" : "เสียงผู้หญิง";
         setStatus("เลือก " + voiceName + " แล้ว", "ok");
         invalidatePreparedAudio();
@@ -2246,7 +2251,7 @@ HTML_PAGE = r"""
 
     // ค่าเริ่มต้นของสถานี: ขบวนเลขคี่ใช้ชานชาลา 2 และเลขคู่ใช้ชานชาลา 3
     // ระบบเลือกให้เมื่อเลือกขบวนเท่านั้น เจ้าหน้าที่ยังแก้ชานชาลาเองได้ตามปกติ
-    function defaultPlatformForTrainNumber(numberText) {
+    function unusedLegacyPlatformForTrainNumber(numberText) {
         const digits = String(numberText || "").replace(/\D/g, "");
         if (!digits) return "1";
         return parseInt(digits, 10) % 2 === 0 ? "3" : "2";
@@ -2257,7 +2262,7 @@ HTML_PAGE = r"""
         const selectId = type === 1 ? "train_select" : `train_select_${type}`;
         const data = trainData[value(selectId)];
         if (!data) {
-            ["num", "origin", "dest", "time", "next_station"].forEach(field => {
+            ["num", "origin", "dest", "time", "arrival_time", "departure_time", "next_station"].forEach(field => {
                 const el = byId(field + suffix);
                 if (el) el.value = "";
             });
@@ -2271,11 +2276,13 @@ HTML_PAGE = r"""
         byId("origin" + suffix).value = data.origin || "";
         byId("dest" + suffix).value = data.dest || "";
         byId("time" + suffix).value = data.time || "";
+        byId("arrival_time" + suffix).value = data.arrival_time || "";
+        byId("departure_time" + suffix).value = data.departure_time || data.time || "";
         byId("next_station" + suffix).value = data.next || "";
         const platformEl = byId(type === 1 ? "platform" : `platform_${type}`);
-        if (platformEl) platformEl.value = defaultPlatformForTrainNumber(data.num);
+        if (platformEl) platformEl.value = "";
         if (type === 1 && byId("pass_platform")) {
-            byId("pass_platform").value = platformEl?.value || "1";
+            byId("pass_platform").value = platformEl?.value || "";
             updatePassPlatformButtons("pass_platform");
         }
         refreshSummary(type);
@@ -2297,10 +2304,10 @@ HTML_PAGE = r"""
     }
 
     function hideThirdTrain() {
-        ["train_select_3", "num_3", "time_3", "origin_3", "dest_3", "next_station_3", "delay_time_3"].forEach(id => {
+        ["train_select_3", "num_3", "time_3", "arrival_time_3", "departure_time_3", "origin_3", "dest_3", "next_station_3", "delay_time_3"].forEach(id => {
             if (byId(id)) byId(id).value = "";
         });
-        byId("platform_3").value = "3";
+        byId("platform_3").value = "";
         const details = byId("trainPicker3").querySelector("details");
         if (details) details.open = false;
         byId("trainPicker3").classList.add("hidden");
@@ -2317,14 +2324,16 @@ HTML_PAGE = r"""
         const num = value("num" + suffix) || "–";
         const origin = value("origin" + suffix);
         const dest = value("dest" + suffix);
-        const time = value("time" + suffix);
+        const arrival = value("arrival_time" + suffix);
+        const departure = value("departure_time" + suffix);
+        const time = arrival ? `ถึง ${arrival} / ออก ${departure || "ยังไม่ระบุ"}` : departure;
         const next = value("next_station" + suffix);
         byId("summaryNum" + summary).textContent = num;
         byId("summaryRoute" + summary).textContent = origin && dest
             ? `${origin} → ${dest}`
             : (type === 1 ? "ยังไม่ได้เลือกขบวนรถ" : `ยังไม่ได้เลือกขบวนที่ ${type}`);
         const details = [];
-        if (time) details.push(`เวลา ${time}`);
+        if (time) details.push(time);
         if (next) details.push(`สถานีต่อไป: ${next}`);
         const emptyText = type === 1
             ? "เมื่อเลือกขบวน ระบบจะเติมข้อมูลให้อัตโนมัติ"
@@ -2377,7 +2386,7 @@ HTML_PAGE = r"""
 
     function syncPlatformDefaults(type = 1) {
         if (type === 1 && byId("pass_platform")) {
-            byId("pass_platform").value = value("platform") || "1";
+            byId("pass_platform").value = value("platform");
             updatePassPlatformButtons("pass_platform");
         }
         invalidatePreparedAudio();
@@ -2391,8 +2400,8 @@ HTML_PAGE = r"""
         byId("train_type").value = "ทั่วไป";
         byId("train_type_2").value = "ทั่วไป";
         byId("train_type_3").value = "ทั่วไป";
-        byId("pass_platform_2").value = "2";
-        byId("pass_platform_3").value = "3";
+        byId("pass_platform_2").value = "";
+        byId("pass_platform_3").value = "";
         ["pass_platform", "pass_platform_2", "pass_platform_3"].forEach(updatePassPlatformButtons);
         byId("multiPassControls").classList.toggle("hidden", singleOnly);
         byId("addPassTrainButton").classList.remove("hidden");
@@ -2520,13 +2529,20 @@ HTML_PAGE = r"""
         }
     }
 
+    function selectedTrainTime(type, tabIndex) {
+        const suffix = trainSuffix(type);
+        const arrival = value("arrival_time" + suffix);
+        const departure = value("departure_time" + suffix);
+        return ([2, 5, 6, 10].includes(tabIndex) ? arrival : departure) || value("time" + suffix) || departure;
+    }
+
     function collectPayload(tabIndex) {
         return {
             tab_index: tabIndex,
             announce_mode: value("announce_mode") || "thai_only",
             thai_voice: value("thai_voice") || "th-TH-NiwatNeural",
-            num: value("num"), origin: value("origin"), dest: value("dest"), time: value("time"),
-            platform: value("platform") || "1", current: value("current") || "คลองบางพระ",
+            num: value("num"), origin: value("origin"), dest: value("dest"), time: selectedTrainTime(1, tabIndex), arrival_time: value("arrival_time"), departure_time: value("departure_time"),
+            platform: value("platform"), current: value("current") || window.STATION_CONTEXT.name_th,
             next: value("next_station"), delay: value("delay_time"),
             delay_2: value("delay_time_2"), delay_3: value("delay_time_3"),
             custom_text: value("custom_text"), custom_text_en: value("custom_text_en"),
@@ -2539,16 +2555,16 @@ HTML_PAGE = r"""
             route_origin_3: value("route_origin_3"), route_dest_3: value("route_dest_3"),
             suspended_from_3: value("suspended_from_3"), suspended_to_3: value("suspended_to_3"),
             train_type: value("train_type") || "ทั่วไป",
-            pass_platform: value("pass_platform") || value("platform") || "1",
+            pass_platform: value("pass_platform"),
             pass_count: value("pass_count") || "1",
             train_type_2: value("train_type_2") || "ทั่วไป",
-            pass_platform_2: value("pass_platform_2") || "2",
+            pass_platform_2: value("pass_platform_2"),
             train_type_3: value("train_type_3") || "ทั่วไป",
-            pass_platform_3: value("pass_platform_3") || "3",
+            pass_platform_3: value("pass_platform_3"),
             num_2: value("num_2"), origin_2: value("origin_2"), dest_2: value("dest_2"),
-            time_2: value("time_2"), platform_2: value("platform_2"), next_2: value("next_station_2"),
+            time_2: selectedTrainTime(2, tabIndex), arrival_time_2: value("arrival_time_2"), departure_time_2: value("departure_time_2"), platform_2: value("platform_2"), next_2: value("next_station_2"),
             num_3: value("num_3"), origin_3: value("origin_3"), dest_3: value("dest_3"),
-            time_3: value("time_3"), platform_3: value("platform_3"), next_3: value("next_station_3")
+            time_3: selectedTrainTime(3, tabIndex), arrival_time_3: value("arrival_time_3"), departure_time_3: value("departure_time_3"), platform_3: value("platform_3"), next_3: value("next_station_3")
         };
     }
 
@@ -2673,13 +2689,25 @@ HTML_PAGE = r"""
 
     function validateSelection() {
         if (selectedAnnouncement === null) return "กรุณาเลือกประเภทประกาศ";
+        if ([1, 2, 4, 6, 10, 11].includes(selectedAnnouncement)) {
+            for (const type of [1, 2, 3]) {
+                if (type > 1 && ![1, 10].includes(selectedAnnouncement)) continue;
+                const suffix = trainSuffix(type);
+                if ((type === 1 || value("num" + suffix)) && !value("platform" + suffix))
+                    return "กรุณาเลือกชานชาลาจริงของขบวนที่ " + type;
+                if (selectedAnnouncement === 10 && value("num" + suffix) && !value("next_station" + suffix))
+                    return "กรุณาระบุสถานีถัดไปของขบวนที่ " + type;
+            }
+        }
         if (![7, 8].includes(selectedAnnouncement) && !value("num") && ![3, 9].includes(selectedAnnouncement)) return "กรุณาเลือกขบวนรถ";
         if ([4, 12].includes(selectedAnnouncement) && !value("next_station")) return "ขบวนนี้ยังไม่มีข้อมูลสถานีถัดไป กรุณาตรวจสอบในตารางรถ";
+        if (selectedAnnouncement === 3 && !value("pass_platform")) return "กรุณาเลือกชานชาลาจริง";
         if (selectedAnnouncement === 9) {
             const count = Math.max(1, Math.min(3, parseInt(value("pass_count") || "1", 10)));
             const platforms = [value("pass_platform")];
             if (count >= 2) platforms.push(value("pass_platform_2"));
             if (count >= 3) platforms.push(value("pass_platform_3"));
+            if (platforms.some(p => !p)) return "กรุณาเลือกชานชาลาจริงของรถที่ผ่านทุกขบวน";
             if (new Set(platforms).size !== platforms.length) return "กรุณาเลือกชานชาลาของรถที่ผ่านแต่ละทางไม่ให้ซ้ำกัน";
         }
         if (selectedAnnouncement === 5 && !value("delay_time")) return "กรุณาระบุเวลาที่คาดว่าจะถึงของขบวนที่ 1";
@@ -3140,6 +3168,7 @@ HTML_PAGE = r"""
     function clearData() {
         if (!confirm("ยืนยันล้างข้อมูลประกาศที่กรอกไว้ทั้งหมดหรือไม่?")) return;
         stopAudio();
+        document.querySelectorAll('[id^="arrival_time"], [id^="departure_time"]').forEach(el => el.value = "");
         invalidatePreparedAudio();
         ["train_select", "num", "time", "origin", "dest", "next_station", "delay_time", "delay_time_2", "delay_time_3", "custom_text", "custom_text_en",
          "effective_from", "effective_to", "disruption_reason", "disruption_reason_en",
@@ -3148,10 +3177,10 @@ HTML_PAGE = r"""
          "route_origin_3", "route_dest_3", "suspended_from_3", "suspended_to_3",
          "train_select_2", "num_2", "time_2", "origin_2", "dest_2", "next_station_2",
          "train_select_3", "num_3", "time_3", "origin_3", "dest_3", "next_station_3"].forEach(id => { if (byId(id)) byId(id).value = ""; });
-        byId("platform").value = "1"; byId("pass_platform").value = "1"; byId("platform_2").value = "2"; byId("platform_3").value = "3";
-        byId("current").value = "คลองบางพระ"; byId("train_type").value = "ทั่วไป";
+        byId("platform").value = ""; byId("pass_platform").value = ""; byId("platform_2").value = ""; byId("platform_3").value = "";
+        byId("current").value = window.STATION_CONTEXT.name_th; byId("train_type").value = "ทั่วไป";
         byId("train_type_2").value = "ทั่วไป"; byId("train_type_3").value = "ทั่วไป";
-        byId("pass_platform_2").value = "2"; byId("pass_platform_3").value = "3";
+        byId("pass_platform_2").value = ""; byId("pass_platform_3").value = "";
         resetPassTrainUI(false);
         byId("trainPicker3").classList.add("hidden");
         byId("train3ToggleWrap").classList.remove("hidden");
@@ -3182,21 +3211,29 @@ HTML_PAGE = r"""
         });
     });
 
-    // จำเสียงที่เลือกไว้ในเครื่องเดิม และใช้เสียงผู้ชายเมื่อยังไม่เคยตั้งค่า
-    try {
-        const savedVoice = localStorage.getItem("kbp_thai_voice") || "th-TH-NiwatNeural";
-        if (["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"].includes(savedVoice)) {
-            byId("thai_voice").value = savedVoice;
-            document.querySelectorAll(".voice-choice-btn").forEach(button => {
-                button.classList.toggle("active", button.dataset.voice === savedVoice);
-            });
-        }
-    } catch (e) {
-        byId("thai_voice").value = "th-TH-NiwatNeural";
+    // Keep the original station's saved voice when upgrading to station-specific keys.
+    function restoreSavedStationVoice() {
+        const allowed = ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"];
+        const defaultVoice = "th-TH-NiwatNeural";
+        let savedVoice = defaultVoice;
+        try {
+            const key = "station_voice_" + window.STATION_CONTEXT.id;
+            const current = localStorage.getItem(key);
+            const legacy = Number(window.STATION_CONTEXT.id) === 1
+                ? localStorage.getItem("kbp_thai_voice") : null;
+            savedVoice = allowed.includes(current) ? current
+                : (allowed.includes(legacy) ? legacy : defaultVoice);
+            if (!allowed.includes(current) && allowed.includes(legacy)) {
+                // Retain the voice even if browser storage is read-only.
+                try { localStorage.setItem(key, savedVoice); } catch (e) {}
+            }
+        } catch (e) {}
+        byId("thai_voice").value = savedVoice;
         document.querySelectorAll(".voice-choice-btn").forEach(button => {
-            button.classList.toggle("active", button.dataset.voice === "th-TH-NiwatNeural");
+            button.classList.toggle("active", button.dataset.voice === savedVoice);
         });
     }
+    restoreSavedStationVoice();
 
     updateCustomLanguageFields();
     [1, 2, 3].forEach(refreshSummary);
@@ -4787,7 +4824,7 @@ AUDIO_LIBRARY_HTML = r"""
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>คลังเสียงสำรอง | สถานีคลองบางพระ</title>
+  <title>คลังเสียงสำรอง | สถานี{{ station.name_th }}</title>
   <style>
     :root{--maroon:#800000;--dark:#580d19;--gold:#dbb34f;--muted:#756a6a;--line:#eee3dd;--green:#147b51;--bg:#f8f4f0}
     *{box-sizing:border-box}
@@ -4839,7 +4876,7 @@ AUDIO_LIBRARY_HTML = r"""
   <main class="wrap">
     <header class="hero">
       <h1>🎵 คลังเสียงสำรอง</h1>
-      <p>สถานีรถไฟคลองบางพระ · เก็บไฟล์ MP3 ที่สร้างแล้วไว้ใช้ซ้ำ เพื่อลดการสร้างเสียงใหม่</p>
+      <p>สถานีรถไฟ{{ station.name_th }} · เก็บไฟล์ MP3 ที่สร้างแล้วไว้ใช้ซ้ำ เพื่อลดการสร้างเสียงใหม่</p>
     </header>
     <nav class="nav" aria-label="เมนูผู้ดูแล">
       <a href="{{ url_for('index') }}">📢 หน้าประกาศ</a>
@@ -5067,7 +5104,7 @@ def test_station_voice():
     english_text = ""
 
     if mode in {"thai_only", "bilingual"}:
-        thai_text = "ผู้โดยสารโปรดทราบ ที่นี่สถานีคลองบางพระ ที่นี่สถานีคลองบางพระ ขอบคุณครับ"
+        thai_text = f"ผู้โดยสารโปรดทราบ ที่นี่สถานี{current_station()['name_th']} ที่นี่สถานี{current_station()['name_th']} ขอบคุณครับ"
         thai_text = apply_voice_politeness(thai_text, thai_voice)
         segments.append({
             "code": "th_test",
@@ -5080,7 +5117,7 @@ def test_station_voice():
         })
 
     if mode in {"english_only", "bilingual"}:
-        english_text = "Attention please. This is Khlong Bang Phra Station. Thank you."
+        english_text = f"Attention please. This is {current_station()['name_en']} Station. Thank you."
         segments.append({
             "code": "en_test",
             "label": "ภาษาอังกฤษ",
@@ -5253,6 +5290,10 @@ def announce():
         "text_preview": preview,
         "generation_ms": int((time.perf_counter() - generation_started) * 1000),
     })
+
+# Install station scoping after the original routes and speech functions exist.
+from multi_station import install as install_multi_station
+install_multi_station(app, globals())
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
