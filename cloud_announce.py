@@ -2173,6 +2173,9 @@ HTML_PAGE = r"""
     let activePlaybackCancel = null;
     let activeHistoryId = null;
     let activeHistoryPromise = null;
+    const playbackAssets = new Map();
+    let originalChimeUnavailable = false;
+    const PLAYBACK_ASSET_CACHE_LIMIT = 8;
     const PASS_ANNOUNCEMENT_REPEAT_COUNT = 2;
     const PASS_ANNOUNCEMENT_GAP_MS = 1800;
 
@@ -2572,6 +2575,61 @@ HTML_PAGE = r"""
         return JSON.stringify(payload);
     }
 
+    function trimPlaybackAssets() {
+        for (const [url, asset] of playbackAssets) {
+            if (playbackAssets.size <= PLAYBACK_ASSET_CACHE_LIMIT) break;
+            if (!asset.src || url === "/audio/chime.mp3" || asset.src === mainPlayer?.src) continue;
+            URL.revokeObjectURL(asset.src);
+            playbackAssets.delete(url);
+        }
+    }
+
+    function preparePlaybackAsset(url) {
+        const cached = playbackAssets.get(url);
+        if (cached) {
+            playbackAssets.delete(url);
+            playbackAssets.set(url, cached);
+            return cached.promise;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        const asset = { src: "", promise: null };
+        asset.promise = fetch(url, { cache: "force-cache", signal: controller.signal })
+            .then(async response => {
+                if (!response.ok) throw new Error("โหลดไฟล์เสียงไม่สำเร็จ กรุณาลองอีกครั้ง");
+                const type = response.headers.get("Content-Type") || "";
+                if (type && !/^(audio\/|application\/octet-stream)/i.test(type)) {
+                    throw new Error("ไม่พบไฟล์เสียง กรุณารีเฟรชหน้าแล้วลองอีกครั้ง");
+                }
+                const blob = await response.blob();
+                if (!blob.size) throw new Error("ไฟล์เสียงว่าง กรุณาลองอีกครั้ง");
+                asset.src = URL.createObjectURL(blob);
+                if (url === "/audio/chime.mp3") originalChimeUnavailable = false;
+                trimPlaybackAssets();
+                return asset.src;
+            })
+            .catch(error => {
+                if (url === "/audio/chime.mp3") originalChimeUnavailable = true;
+                if (playbackAssets.get(url) === asset) playbackAssets.delete(url);
+                if (error.name === "AbortError") throw new Error("โหลดไฟล์เสียงนานเกินไป กรุณาลองอีกครั้ง");
+                throw error;
+            })
+            .finally(() => clearTimeout(timer));
+        playbackAssets.set(url, asset);
+        return asset.promise;
+    }
+
+    async function preparePlaybackAssets(data) {
+        const urls = (data.audio_urls && data.audio_urls.length)
+            ? data.audio_urls : [data.audio_url].filter(Boolean);
+        if (!urls.length) throw new Error("ไม่พบไฟล์เสียงสำหรับประกาศ");
+        await Promise.all([
+            // A missing chime uses the existing warning tone when playback begins.
+            preparePlaybackAsset("/audio/chime.mp3").catch(() => null),
+            ...urls.map(preparePlaybackAsset)
+        ]);
+    }
+
     function invalidatePreparedAudio() {
         preparedAudioKey = "";
         preparedAudioPromise = null;
@@ -2636,8 +2694,11 @@ HTML_PAGE = r"""
                 throw error;
             }
             return data;
-        }).then(data => {
+        }).then(async data => {
             if (!data || preparedAudioKey !== key) return null;
+            // Keep the start button waiting until the speech bytes are local.
+            await preparePlaybackAssets(data);
+            if (preparedAudioKey !== key) return null;
             if (preparedAudioKey === key) {
                 preparedAudioData = data;
                 preparedAudioPromise = null;
@@ -2936,37 +2997,58 @@ HTML_PAGE = r"""
         finally { player.muted = false; player.volume = 1; }
     }
 
-    function playWarningTone() {
-        return new Promise(resolve => {
+    async function playWarningTone(runId = playbackRunId) {
+        const ctx = getAudioContext();
+        if (!ctx) throw new Error("เล่นเสียงเตือนไม่ได้ กรุณากดเริ่มประกาศอีกครั้ง");
+        if (ctx.state === "suspended") await ctx.resume();
+        if (runId !== playbackRunId) throw makePlaybackStoppedError();
+        if (ctx.state !== "running") throw new Error("เล่นเสียงเตือนไม่ได้ กรุณากดเริ่มประกาศอีกครั้ง");
+        return new Promise((resolve, reject) => {
+            let timer = null, gain = null, oscillators = [], finished = false;
+            function cleanup() {
+                if (timer) clearTimeout(timer);
+                for (const osc of oscillators) {
+                    try { osc.stop(); osc.disconnect(); } catch (e) {}
+                }
+                if (gain) gain.disconnect();
+                if (activePlaybackCancel === cancelTone) activePlaybackCancel = null;
+            }
+            function finish(error = null) {
+                if (finished) return;
+                finished = true;
+                cleanup();
+                if (error) reject(error);
+                else resolve();
+            }
+            function cancelTone() { finish(makePlaybackStoppedError()); }
             try {
-                const ctx = getAudioContext();
-                if (!ctx) return resolve();
                 const startAt = ctx.currentTime + .02;
-                const gain = ctx.createGain();
+                gain = ctx.createGain();
                 gain.gain.setValueAtTime(.0001, startAt);
                 gain.gain.exponentialRampToValueAtTime(.12, startAt + .02);
                 gain.gain.exponentialRampToValueAtTime(.0001, startAt + .42);
                 gain.connect(ctx.destination);
-                const osc1 = ctx.createOscillator(); osc1.type = "sine"; osc1.frequency.setValueAtTime(880, startAt); osc1.connect(gain); osc1.start(startAt); osc1.stop(startAt + .18);
-                const osc2 = ctx.createOscillator(); osc2.type = "sine"; osc2.frequency.setValueAtTime(660, startAt + .19); osc2.connect(gain); osc2.start(startAt + .19); osc2.stop(startAt + .42);
-                setTimeout(resolve, 455);
-            } catch (e) { resolve(); }
+                const osc1 = ctx.createOscillator(); oscillators.push(osc1); osc1.type = "sine"; osc1.frequency.setValueAtTime(880, startAt); osc1.connect(gain); osc1.start(startAt); osc1.stop(startAt + .18);
+                const osc2 = ctx.createOscillator(); oscillators.push(osc2); osc2.type = "sine"; osc2.frequency.setValueAtTime(660, startAt + .19); osc2.connect(gain); osc2.start(startAt + .19); osc2.stop(startAt + .42);
+                activePlaybackCancel = cancelTone;
+                // The short oscillator tone supports Stop; Pause is for MP3 playback.
+                setPlaybackState("loading");
+                timer = setTimeout(() => finish(), 455);
+            } catch (e) { finish(e); }
         });
     }
 
     function playUrl(url, options = {}) {
         return new Promise((resolve, reject) => {
             const player = getMainPlayer();
-            const maxWaitMs = options.maxWaitMs || null;
             const errorText = options.errorText || "เล่นไฟล์เสียงไม่สำเร็จ";
             const runId = options.runId ?? playbackRunId;
-            let finished = false, started = false, safetyTimer = null, startTimer = null;
+            let finished = false, startTimer = null;
 
             function cleanup() {
                 player.removeEventListener("ended", onEnded);
                 player.removeEventListener("error", onError);
-                player.removeEventListener("canplay", startPlay);
-                if (safetyTimer) clearTimeout(safetyTimer);
+                player.removeEventListener("playing", onPlaying);
                 if (startTimer) clearTimeout(startTimer);
                 if (activePlaybackCancel === cancelThisPlayback) activePlaybackCancel = null;
             }
@@ -2974,15 +3056,13 @@ HTML_PAGE = r"""
                 if (finished) return;
                 finished = true;
                 cleanup();
-                if (maxWaitMs) {
-                    try { player.pause(); player.currentTime = 0; } catch (e) {}
-                }
                 resolve();
             }
             function fail(e) {
                 if (finished) return;
                 finished = true;
                 cleanup();
+                try { player.pause(); player.currentTime = 0; } catch (ignored) {}
                 reject(e instanceof Error ? e : new Error(errorText));
             }
             function cancelThisPlayback() {
@@ -2992,44 +3072,49 @@ HTML_PAGE = r"""
             }
             function onEnded() { finish(); }
             function onError() { fail(new Error(errorText)); }
-            async function startPlay() {
-                if (started || finished) return;
+            function onPlaying() {
+                if (finished) return;
                 if (runId !== playbackRunId) return fail(makePlaybackStoppedError());
-                started = true;
-                try {
-                    player.muted = false;
-                    player.volume = 1;
-                    player.playbackRate = 1.0;
-                    await player.play();
-                    setPlaybackState("playing");
-                } catch (e) { fail(e); }
+                if (startTimer) clearTimeout(startTimer);
+                startTimer = null;
+                setPlaybackState("playing");
             }
             try {
                 if (runId !== playbackRunId) return fail(makePlaybackStoppedError());
                 cancelActivePlayback(true);
                 activePlaybackCancel = cancelThisPlayback;
-                player.src = url;
+                player.src = playbackAssets.get(url)?.src || url;
                 player.preload = "auto";
                 player.muted = false;
                 player.volume = 1;
+                player.playbackRate = 1.0;
                 player.currentTime = 0;
                 player.addEventListener("ended", onEnded, { once: true });
                 player.addEventListener("error", onError, { once: true });
-                player.addEventListener("canplay", startPlay, { once: true });
+                player.addEventListener("playing", onPlaying, { once: true });
                 player.load();
-                startTimer = setTimeout(startPlay, 450);
-                if (maxWaitMs) safetyTimer = setTimeout(finish, maxWaitMs);
+                // A start timeout is a failure, never a silently completed chime.
+                // Once playing, wait for ended instead of cutting the file short.
+                startTimer = setTimeout(() => fail(new Error(errorText)), options.startTimeoutMs || 12000);
+                Promise.resolve(player.play()).then(() => {
+                    if (!finished && runId === playbackRunId) onPlaying();
+                }).catch(fail);
             } catch (e) { fail(e); }
         });
     }
 
     async function playOriginalChime(runId = playbackRunId) {
+        if (runId !== playbackRunId) throw makePlaybackStoppedError();
+        if (originalChimeUnavailable) {
+            await playWarningTone(runId);
+            return;
+        }
         try {
-            await playUrl("/audio/chime.mp3", { maxWaitMs: 5200, errorText: "เล่นเสียงเตือนไม่สำเร็จ", runId });
+            await playUrl("/audio/chime.mp3", { startTimeoutMs: 2500, errorText: "เล่นเสียงเตือนไม่สำเร็จ", runId });
         } catch (e) {
             if (e?.name === "PlaybackStoppedError") throw e;
             if (runId !== playbackRunId) throw makePlaybackStoppedError();
-            await playWarningTone();
+            await playWarningTone(runId);
         }
     }
 
@@ -3077,20 +3162,21 @@ HTML_PAGE = r"""
         isBusy = true;
         activeHistoryId = null;
         activeHistoryPromise = startHistoryRecord(tabIndex);
-        await unlockMobileAudio();
+        // Resume Web Audio and start the audible chime in the user's click.
+        // Do not first play the same chime muted and reset the shared player.
+        getAudioContext();
         if (runId !== playbackRunId) return;
         setLoading(true);
 
-        // เริ่มสร้าง/ดึงไฟล์เสียงและเล่นเสียงเตือนพร้อมกัน
         setStatus("เสียงเตือน...", "work");
-        byId("previewBox").innerHTML = "<b>กำลังเริ่มประกาศ</b><br><br>เสียงเตือนกำลังเล่น และระบบกำลังตรวจสอบไฟล์เสียงประกาศ";
+        byId("previewBox").innerHTML = "<b>กำลังเริ่มประกาศ</b><br><br>เสียงเตือนกำลังเล่น ก่อนเริ่มเสียงประกาศ";
 
         try {
             const dataPromise = requestAnnouncementData(tabIndex, false);
             const chimePromise = playOriginalChime(runId);
-            const [data, , historyId] = await Promise.all([dataPromise, chimePromise, activeHistoryPromise]);
+            const [data] = await Promise.all([dataPromise, chimePromise]);
             if (runId !== playbackRunId) throw makePlaybackStoppedError();
-            activeHistoryId = historyId;
+            if (!data) throw new Error("ข้อมูลประกาศเปลี่ยน กรุณาเลือกประกาศอีกครั้ง");
             logHistoryEvent("generated", {
                 message: data.text_preview || "",
                 generation_ms: data.generation_ms || 0
@@ -3101,10 +3187,6 @@ HTML_PAGE = r"""
             const audioUrls = (data.audio_urls && data.audio_urls.length) ? data.audio_urls : [data.audio_url].filter(Boolean);
             const audioLabels = data.audio_labels || [];
             if (!audioUrls.length) throw new Error("ไม่พบไฟล์เสียงสำหรับประกาศ");
-
-            audioUrls.forEach(url => {
-                try { fetch(url, { cache: "force-cache" }).catch(() => {}); } catch (e) {}
-            });
 
             const repeatCount = [3, 9].includes(Number(tabIndex)) ? PASS_ANNOUNCEMENT_REPEAT_COUNT : 1;
             for (let round = 1; round <= repeatCount; round++) {
@@ -3125,7 +3207,7 @@ HTML_PAGE = r"""
             }
             if (runId !== playbackRunId) throw makePlaybackStoppedError();
             setStatus(repeatCount > 1 ? `ประกาศครบ ${repeatCount} รอบแล้ว` : "ประกาศเสร็จแล้ว", "ok");
-            await logHistoryEvent("success");
+            logHistoryEvent("success");
         } catch (err) {
             if (err?.name !== "PlaybackStoppedError" && runId === playbackRunId) {
                 console.error(err);
@@ -3238,6 +3320,9 @@ HTML_PAGE = r"""
     updateCustomLanguageFields();
     [1, 2, 3].forEach(refreshSummary);
     refreshPlaybackControls();
+    preparePlaybackAsset("/audio/chime.mp3").catch(error => {
+        console.warn("Chime preload failed; warning tone remains available:", error);
+    });
 </script>
 </body>
 </html>
