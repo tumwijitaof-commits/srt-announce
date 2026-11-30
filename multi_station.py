@@ -21,11 +21,13 @@ from flask import (abort, flash, g, has_request_context, jsonify, redirect,
                    url_for as flask_url_for)
 
 
-# Platform 4 is available at the two added stations.
+# Platform 4 for scheduled trains is available at the two added stations.
 PLATFORM_RULES = {
     2: {'outbound': '3', 'inbound': '4'},  # Khlong Preng
     3: {'outbound': '3', 'inbound': '4'},  # Khlong Luang Phaeng
 }
+# Passing announcements offer platforms 1 through 6 at every station.
+PASSING_PLATFORMS = tuple(str(number) for number in range(1, 7))
 
 
 def default_platform_for_train(station_number, train_number):
@@ -238,6 +240,9 @@ def install(app, a):
     def platform_options():
         return ['1', '2', '3', '4'] if station_id() in PLATFORM_RULES else ['1', '2', '3']
 
+    def pass_platform_options():
+        return list(PASSING_PLATFORMS)
+
     a['current_station'] = station
 
     def scoped_url(endpoint, **kwargs):
@@ -290,6 +295,7 @@ def install(app, a):
             context['station'] = station()
             context['station_options'] = seed['stations']
             context['platform_options'] = platform_options()
+            context['pass_platform_options'] = pass_platform_options()
         return context
 
     @app.after_request
@@ -298,7 +304,8 @@ def install(app, a):
             return response
         if response.mimetype == 'text/html' and response.status_code == 200:
             html = response.get_data(as_text=True)
-            context = dict(station(), csrf=csrf_token(), platforms=platform_options())
+            context = dict(station(), csrf=csrf_token(), platforms=platform_options(),
+                           pass_platforms=pass_platform_options())
             banner = render_template_string(BANNER, current_user=current_user())
             script = CONTEXT_SCRIPT.replace('__CONTEXT__', json.dumps(context, ensure_ascii=True).replace('<', '\\u003c'))
             html = html.replace('<head>', '<head>' + script, 1)
@@ -776,11 +783,12 @@ def install(app, a):
         if idx in {4, 12} and not str(data.get('next') or '').strip():
             raise ValueError('กรุณาตรวจและระบุสถานีถัดไปก่อนประกาศ')
         if idx in {3, 9}:
+            allowed_pass_platforms = set(pass_platform_options())
             count = int(data.get('pass_count', 1)) if idx == 9 else 1
             if count < 1 or count > 3:
                 raise ValueError('จำนวนขบวนที่ผ่านไม่ถูกต้อง')
             platforms = [str(data.get('pass_platform' + (f'_{i}' if i > 1 else ''), '')) for i in range(1, count + 1)]
-            if any(p not in allowed_platforms for p in platforms) or len(set(platforms)) != len(platforms):
+            if any(p not in allowed_pass_platforms for p in platforms) or len(set(platforms)) != len(platforms):
                 raise ValueError('กรุณาเลือกชานชาลาจริงของรถที่ผ่านโดยไม่ซ้ำกัน')
         for suffix in ('', '_2', '_3'):
             chosen = data.get(('arrival_time' if idx in {2, 5, 6, 10} else 'departure_time') + suffix)
@@ -791,18 +799,14 @@ def install(app, a):
                 raise ValueError('สถานีนี้ยังไม่มีตารางที่ประกาศใช้ กรุณาให้ผู้ดูแลตรวจฉบับร่างก่อน')
         return data
 
-    original_pass_items = a['pass_train_items']
-
     def pass_items(data):
-        if station_id() not in PLATFORM_RULES:
-            return original_pass_items(data)
         try:
             count = int(data.get('pass_count', 1) or 1)
         except (TypeError, ValueError):
             count = 1
         count = max(1, min(3, count))
         allowed_types = set(a['EN_TRAIN_TYPES'])
-        allowed_platforms = set(platform_options())
+        allowed_platforms = set(pass_platform_options())
         items = []
         for index in range(1, count + 1):
             suffix = '' if index == 1 else f'_{index}'
@@ -1013,7 +1017,7 @@ def patch_templates(a):
 
     def pass_buttons(match):
         target = match.group(2)
-        buttons = '''{% for platform in platform_options %}<button type="button" class="pass-platform-btn" data-platform="{{ platform }}" onclick="selectPassPlatform('__TARGET__','{{ platform }}')">ชานชาลา<strong>{{ platform }}</strong></button>{% endfor %}'''
+        buttons = '''{% for platform in pass_platform_options %}<button type="button" class="pass-platform-btn" data-platform="{{ platform }}" onclick="selectPassPlatform('__TARGET__','{{ platform }}')">ชานชาลา<strong>{{ platform }}</strong></button>{% endfor %}'''
         return match.group(1) + buttons.replace('__TARGET__', target) + match.group(3)
 
     html, pass_count = re.subn(
@@ -1028,5 +1032,5 @@ def patch_templates(a):
         raise ValueError('รูปแบบการเลือกชานชาลาใน cloud_announce.py ไม่ตรงกับรุ่นที่จัดให้')
     html = html.replace(old_fill, 'if (platformEl) platformEl.value = data.platform || "";', 1)
     html = html.replace(old_check,
-        '!(window.STATION_CONTEXT.platforms || ["1", "2", "3"]).includes(String(platform))', 1)
+        '!(window.STATION_CONTEXT.pass_platforms || ["1", "2", "3", "4", "5", "6"]).includes(String(platform))', 1)
     a['HTML_PAGE'] = html
