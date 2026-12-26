@@ -834,6 +834,7 @@ def install(app, a):
         def scoped_builder(data, original=original):
             return original(check_payload(data))
         a[name] = scoped_builder
+    a['PRONUNCIATION_FIXES']['คลองอุดมชลจร'] = 'คลองอุดม ชนละจอน'
     a['EN_STATION_NAMES'].update({st['name_th']: st['name_en'] for st in seed['stations']})
     a['EN_STATION_NAMES'].update({
         'คลองอุดมชลจร': 'Khlong Udom Chonlachon',
