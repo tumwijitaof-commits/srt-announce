@@ -824,6 +824,11 @@ def install(app, a):
 
     a['pass_train_items'] = pass_items
 
+    original_is_chachoengsao = a['is_chachoengsao_terminal']
+    def scoped_is_chachoengsao(name):
+        return station_id() == 1 and original_is_chachoengsao(name)
+    a['is_chachoengsao_terminal'] = scoped_is_chachoengsao
+
     for name in ('build_announcement', 'build_english_announcement'):
         original = a[name]
         def scoped_builder(data, original=original):
